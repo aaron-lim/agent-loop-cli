@@ -64,9 +64,14 @@ def ask_deepseek(prompt):
         raise RuntimeError("DeepSeek returned an unexpected response.") from error
 
 
-user_input = input("> ")
+while True:
+    try:
+        user_input = input("> ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        break
 
-try:
-    print(ask_deepseek(user_input))
-except RuntimeError as error:
-    raise SystemExit(f"Error: {error}") from error
+    try:
+        print(ask_deepseek(user_input))
+    except RuntimeError as error:
+        print(f"Error: {error}")
