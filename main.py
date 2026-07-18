@@ -24,7 +24,7 @@ def deepseek_api_key():
     )
 
 
-def ask_deepseek(prompt):
+def ask_deepseek(messages):
     base_url = os.getenv(
         "CORE_AGENT_DEEPSEEK_BASE_URL", "https://api.deepseek.com"
     ).rstrip("/")
@@ -35,7 +35,7 @@ def ask_deepseek(prompt):
     )
     payload = {
         "model": model,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
         "temperature": 0,
         "stream": False,
     }
@@ -64,6 +64,8 @@ def ask_deepseek(prompt):
         raise RuntimeError("DeepSeek returned an unexpected response.") from error
 
 
+messages = []
+
 while True:
     try:
         user_input = input("> ")
@@ -71,7 +73,14 @@ while True:
         print()
         break
 
+    messages.append({"role": "user", "content": user_input})
+
     try:
-        print(ask_deepseek(user_input))
+        reply = ask_deepseek(messages)
     except RuntimeError as error:
+        messages.pop()
         print(f"Error: {error}")
+        continue
+
+    print(reply)
+    messages.append({"role": "assistant", "content": reply})
