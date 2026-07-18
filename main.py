@@ -1,67 +1,66 @@
 import json
-import os
-import urllib.error
+import subprocess
 import urllib.request
 from pathlib import Path
 
 
-def deepseek_api_key():
-    local_key_file = Path(__file__).with_name(".deepseek-api-key")
-    if local_key_file.is_file():
-        return local_key_file.read_text().strip()
+project_dir = Path(__file__).parent
+api_key = (project_dir / ".deepseek-api-key").read_text().strip()
 
-    for variable_name in ("CORE_AGENT_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY"):
-        if api_key := os.getenv(variable_name, "").strip():
-            return api_key
-
-    key_file = os.getenv("CORE_AGENT_DEEPSEEK_API_KEY_FILE", "").strip()
-    if key_file:
-        return Path(key_file).read_text().strip()
-
-    raise RuntimeError(
-        "DeepSeek API key not found. Set DEEPSEEK_API_KEY or "
-        "CORE_AGENT_DEEPSEEK_API_KEY_FILE."
-    )
+bash_tool = {
+    "type": "function",
+    "function": {
+        "name": "bash",
+        "description": "Run a Bash command in the current project directory.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "description": "The Bash command to run.",
+                }
+            },
+            "required": ["command"],
+        },
+    },
+}
 
 
 def ask_deepseek(messages):
-    base_url = os.getenv(
-        "CORE_AGENT_DEEPSEEK_BASE_URL", "https://api.deepseek.com"
-    ).rstrip("/")
-    model = (
-        os.getenv("CORE_AGENT_DEEPSEEK_MODEL")
-        or os.getenv("DEEPSEEK_MODEL")
-        or "deepseek-v4-pro"
-    )
-    payload = {
-        "model": model,
+    body = {
+        "model": "deepseek-v4-pro",
         "messages": messages,
-        "temperature": 0,
+        "tools": [bash_tool],
+        "tool_choice": "auto",
         "stream": False,
     }
     request = urllib.request.Request(
-        f"{base_url}/chat/completions",
-        data=json.dumps(payload).encode(),
+        "https://api.deepseek.com/chat/completions",
+        data=json.dumps(body).encode(),
         headers={
-            "Authorization": f"Bearer {deepseek_api_key()}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
         method="POST",
     )
 
-    try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            result = json.load(response)
-    except urllib.error.HTTPError as error:
-        details = error.read().decode(errors="replace")
-        raise RuntimeError(f"DeepSeek returned HTTP {error.code}: {details}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Could not reach DeepSeek: {error.reason}") from error
+    with urllib.request.urlopen(request, timeout=90) as response:
+        result = json.load(response)
 
-    try:
-        return result["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as error:
-        raise RuntimeError("DeepSeek returned an unexpected response.") from error
+    return result["choices"][0]["message"]
+
+
+def run_bash(command):
+    print(f"$ {command}")
+    result = subprocess.run(
+        command,
+        shell=True,
+        executable="/bin/bash",
+        cwd=project_dir,
+        capture_output=True,
+        text=True,
+    )
+    return f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
 
 
 messages = []
@@ -75,12 +74,22 @@ while True:
 
     messages.append({"role": "user", "content": user_input})
 
-    try:
+    while True:
         reply = ask_deepseek(messages)
-    except RuntimeError as error:
-        messages.pop()
-        print(f"Error: {error}")
-        continue
+        messages.append(reply)
+        tool_calls = reply.get("tool_calls", [])
 
-    print(reply)
-    messages.append({"role": "assistant", "content": reply})
+        if not tool_calls:
+            print(reply["content"])
+            break
+
+        for tool_call in tool_calls:
+            command = json.loads(tool_call["function"]["arguments"])["command"]
+            output = run_bash(command)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tool_call["id"],
+                    "content": output,
+                }
+            )
