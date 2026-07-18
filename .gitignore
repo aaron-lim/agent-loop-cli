@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+.deepseek-api-key
+.venv/
+__pycache__/
+*.py[cod]
