@@ -6,6 +6,15 @@ from pathlib import Path
 
 project_dir = Path(__file__).parent
 api_key = (project_dir / ".deepseek-api-key").read_text().strip()
+logs_dir = project_dir / "logs"
+logs_dir.mkdir(exist_ok=True)
+
+existing_log_numbers = [
+    int(path.name.split("-", 1)[0])
+    for path in logs_dir.glob("*.log")
+    if path.name.split("-", 1)[0].isdigit()
+]
+log_number = max(existing_log_numbers, default=0) + 1
 
 bash_tool = {
     "type": "function",
@@ -26,6 +35,19 @@ bash_tool = {
 }
 
 
+def write_log(direction, message):
+    global log_number
+
+    if isinstance(message, str):
+        text = message
+    else:
+        text = json.dumps(message, indent=2, ensure_ascii=False)
+
+    log_path = logs_dir / f"{log_number:03d}-{direction}.log"
+    log_path.write_text(text + "\n")
+    log_number += 1
+
+
 def ask_deepseek(messages):
     body = {
         "model": "deepseek-v4-pro",
@@ -34,6 +56,8 @@ def ask_deepseek(messages):
         "tool_choice": "auto",
         "stream": False,
     }
+    write_log("am", body)
+
     request = urllib.request.Request(
         "https://api.deepseek.com/chat/completions",
         data=json.dumps(body).encode(),
@@ -47,6 +71,7 @@ def ask_deepseek(messages):
     with urllib.request.urlopen(request, timeout=90) as response:
         result = json.load(response)
 
+    write_log("ma", result)
     return result["choices"][0]["message"]
 
 
@@ -84,12 +109,21 @@ while True:
             break
 
         for tool_call in tool_calls:
-            command = json.loads(tool_call["function"]["arguments"])["command"]
-            output = run_bash(command)
-            messages.append(
+            arguments = json.loads(tool_call["function"]["arguments"])
+            command = arguments["command"]
+            write_log(
+                "at",
                 {
-                    "role": "tool",
                     "tool_call_id": tool_call["id"],
-                    "content": output,
-                }
+                    "name": tool_call["function"]["name"],
+                    "arguments": arguments,
+                },
             )
+            output = run_bash(command)
+            tool_message = {
+                "role": "tool",
+                "tool_call_id": tool_call["id"],
+                "content": output,
+            }
+            write_log("ta", tool_message)
+            messages.append(tool_message)
