@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -7,14 +8,9 @@ from pathlib import Path
 project_dir = Path(__file__).parent
 api_key = (project_dir / ".deepseek-api-key").read_text().strip()
 logs_dir = project_dir / "logs"
-logs_dir.mkdir(exist_ok=True)
-
-existing_log_numbers = [
-    int(path.name.split("-", 1)[0])
-    for path in logs_dir.glob("*.log")
-    if path.name.split("-", 1)[0].isdigit()
-]
-log_number = max(existing_log_numbers, default=0) + 1
+shutil.rmtree(logs_dir, ignore_errors=True)
+logs_dir.mkdir()
+log_number = 1
 
 bash_tool = {
     "type": "function",
