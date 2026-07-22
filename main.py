@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -71,6 +72,80 @@ def ask_deepseek(messages):
     return result["choices"][0]["message"]
 
 
+def ask_local_gpt(messages):
+    prompt = f"""You are the brain of a simple agent.
+Do not use your own tools. Return exactly one JSON object and no markdown.
+
+Return one of these shapes:
+{{"answer": "your final answer"}}
+{{"capabilityId": "bash", "input": {{"command": "the Bash command"}}}}
+
+Conversation:
+{json.dumps(messages, indent=2)}
+"""
+    write_log("am", prompt)
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        response_path = Path(temp_dir) / "response.json"
+        subprocess.run(
+            [
+                "codex",
+                "--ask-for-approval",
+                "never",
+                "exec",
+                "--json",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--config",
+                "mcp_servers={}",
+                "--disable",
+                "shell_tool",
+                "--disable",
+                "unified_exec",
+                "--cd",
+                temp_dir,
+                "--output-last-message",
+                str(response_path),
+                "-",
+            ],
+            input=prompt,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        result = json.loads(response_path.read_text())
+
+    write_log("ma", result)
+
+    if "answer" in result:
+        return {"role": "assistant", "content": result["answer"]}
+
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": f"local-{len(messages)}",
+                "type": "function",
+                "function": {
+                    "name": result["capabilityId"],
+                    "arguments": json.dumps(result["input"]),
+                },
+            }
+        ],
+    }
+
+
+def ask_model(brain, messages):
+    if brain == "deepseek":
+        return ask_deepseek(messages)
+    return ask_local_gpt(messages)
+
+
 def run_bash(command):
     print(f"$ {command}")
     result = subprocess.run(
@@ -85,6 +160,9 @@ def run_bash(command):
 
 
 messages = []
+brain = "local-gpt"
+
+print("Brain: local-gpt (switch with /model deepseek or /model local-gpt)")
 
 while True:
     try:
@@ -93,10 +171,19 @@ while True:
         print()
         break
 
+    if user_input == "/model":
+        print(f"Brain: {brain}")
+        continue
+
+    if user_input in ("/model deepseek", "/model local-gpt"):
+        brain = user_input.split()[1]
+        print(f"Brain: {brain}")
+        continue
+
     messages.append({"role": "user", "content": user_input})
 
     while True:
-        reply = ask_deepseek(messages)
+        reply = ask_model(brain, messages)
         messages.append(reply)
         tool_calls = reply.get("tool_calls", [])
 
